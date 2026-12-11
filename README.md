@@ -16,6 +16,10 @@ Starting with 2.0-preview25, DaydoumaStream checks for updates and offers a down
 
 Every release includes a signed APK, SHA-256 checksums and machine-readable `latest.json` metadata. The app verifies the checksum, package, version and original signing certificate before opening Android’s installer.
 
+## Trakt notice
+
+DaydoumaStream uses Trakt but is not endorsed or certified by Trakt.
+
 ## Account access
 
 An invitation and a DaydoumaStream account are required. Downloading an APK does not grant account access.

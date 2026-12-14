@@ -1,0 +1,47 @@
+name: Publish approved Android update
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: write
+concurrency: android-publication
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Mirror only approved signed builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PROJECT: https://yrhdoyvvsphxhxyqjbmb.supabase.co/rest/v1/rpc
+          PUBLISHABLE: sb_publishable_g1zhHzOz6p4XjnPoIOuLMQ_YNqycc_j
+        run: |
+          set -euo pipefail
+          rpc() {
+            curl -fsS --retry 2 -H "apikey: $PUBLISHABLE" -H 'Content-Type: application/json' -d "$2" "$PROJECT/$1"
+          }
+          rpc android_latest '{}' >latest.json
+          jq -e '.approved == true' latest.json >/dev/null || exit 0
+          code=$(jq -er '.version_code' latest.json)
+          [[ $code =~ ^[1-9][0-9]{1,6}$ ]]
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          [[ $latest =~ ^v[1-9][0-9]*$ ]]
+          ((code > ${latest#v})) || exit 0
+          apk=DaydoumaStream-v$code.apk
+          size=$(jq -er '.apk_size' latest.json)
+          [[ $size =~ ^[1-9][0-9]{1,8}$ ]]
+          for ((i=0;i*393216<size;i++)); do
+            rpc android_part "{\"build\":$code,\"idx\":$i}" | jq -er .data | base64 -d >>"$apk"
+          done
+          test "$(stat -c%s "$apk")" = "$size"
+          test "$(sha256sum "$apk" | cut -d' ' -f1)" = "$(jq -r .sha256 latest.json)"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "$apk" >cert
+          grep -Fx 'Signer #1 certificate SHA-256 digest: f91511d77ebe6133ccc40f9ce9cd6f6e69d81041462149fac18e9536aeeb842e' cert
+          "$tools/aapt" dump badging "$apk" >badging
+          grep -F "package: name='uk.braflix.daydouma' versionCode='$code' " badging
+          jq -r .notes.en latest.json >notes
+          sha256sum "$apk" latest.json >SHA256SUMS.txt
+          gh release create "v$code" "$apk" latest.json SHA256SUMS.txt --title "DaydoumaStream v$code" --notes-file notes --latest

@@ -30,6 +30,17 @@ jobs:
           [[ $latest =~ ^v[1-9][0-9]*$ ]]
           ((code > ${latest#v})) || exit 0
           apk=DaydoumaStream-v$code.apk
+          if gh release view "v$code" --json isPrerelease,isDraft >existing.json; then
+            jq -e '.isPrerelease and (.isDraft | not)' existing.json
+            mkdir preview
+            gh release download "v$code" --dir preview --pattern "$apk" --pattern latest.json
+            jq -S 'del(.approved)' latest.json >expected
+            jq -S . preview/latest.json >actual
+            cmp expected actual
+            test "$(sha256sum "preview/$apk" | cut -d' ' -f1)" = "$(jq -r .sha256 latest.json)"
+            gh release edit "v$code" --prerelease=false --latest
+            exit 0
+          fi
           size=$(jq -er '.apk_size' latest.json)
           [[ $size =~ ^[1-9][0-9]{1,8}$ ]]
           for ((i=0;i*393216<size;i++)); do
@@ -37,8 +48,8 @@ jobs:
           done
           test "$(stat -c%s "$apk")" = "$size"
           test "$(sha256sum "$apk" | cut -d' ' -f1)" = "$(jq -r .sha256 latest.json)"
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$tools/apksigner" verify --print-certs "$apk" >cert
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --print-certs "$apk" | tee cert
           grep -Fx 'Signer #1 certificate SHA-256 digest: f91511d77ebe6133ccc40f9ce9cd6f6e69d81041462149fac18e9536aeeb842e' cert
           "$tools/aapt" dump badging "$apk" >badging
           grep -F "package: name='uk.braflix.daydouma' versionCode='$code' " badging
